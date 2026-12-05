@@ -74,5 +74,5 @@
     <!-- Assumption: repository contains LICENSE.md at root; link points to that file in the GitHub repository. -->
     <string name="license_url">https://github.com/OpenSeizureDetector/Android_PineTime_Updater/blob/main/README.md</string>
     <string name="osd_logo_content_description">OSD Star-of-Life logo</string>
-
+    <string name="osd_ready_hint">Everything is ready. Tap \"Start Installation\" to update your watch.</string>
 </resources>
