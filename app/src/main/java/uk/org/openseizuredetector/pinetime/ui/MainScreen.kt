@@ -323,6 +323,7 @@ fun MainScreen(osdRequest: OsdLaunchRequest? = null) {
                 buttonLabelRes = R.string.select_ble_device,
                 statusText = deviceStatusText,
                 showTick = deviceHasTick,
+                emphasized = !deviceHasTick,
                 onClick = { showWatchDialog = true }
             )
 
@@ -330,12 +331,24 @@ fun MainScreen(osdRequest: OsdLaunchRequest? = null) {
                 buttonLabelRes = R.string.select_firmware,
                 statusText = firmwareStatusText,
                 showTick = firmwareHasTick,
+                emphasized = deviceHasTick && !firmwareHasTick,
                 enabled = osdRequest == null || osdRelease != null,
                 onClick = {
                     firmwareViewModel.fetchFirmwareIndex()
                     showFirmwareDialog = true
                 }
             )
+
+            // Started from OpenSeizureDetector and everything is preselected: point at the one thing left to do
+            if (osdRequest != null && canStartDfu && dfuState is DfuUiState.Idle) {
+                Text(
+                    text = stringResource(R.string.osd_ready_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center
+                )
+            }
 
             ActionButtonRow(
                 buttonLabelRes = R.string.start_dfu,
@@ -375,6 +388,7 @@ private fun ActionButtonRow(
     statusText: String,
     showTick: Boolean,
     enabled: Boolean = true,
+    emphasized: Boolean = true,
     onClick: () -> Unit
 ) {
     val configuration = LocalConfiguration.current
@@ -386,13 +400,13 @@ private fun ActionButtonRow(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Button(
-                onClick = onClick,
+            ActionButton(
+                labelRes = buttonLabelRes,
                 enabled = enabled,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(text = stringResource(buttonLabelRes), textAlign = TextAlign.Center)
-            }
+                emphasized = emphasized,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onClick
+            )
 
             ActionStatusText(
                 text = statusText,
@@ -407,19 +421,42 @@ private fun ActionButtonRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(
-                onClick = onClick,
+            ActionButton(
+                labelRes = buttonLabelRes,
                 enabled = enabled,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(text = stringResource(buttonLabelRes), textAlign = TextAlign.Center)
-            }
+                emphasized = emphasized,
+                modifier = Modifier.weight(1f),
+                onClick = onClick
+            )
 
             ActionStatusText(
                 text = statusText,
                 showTick = showTick,
                 modifier = Modifier.weight(1f)
             )
+        }
+    }
+}
+
+/**
+ * The next step to do is a filled (prominent) button; a step that is done, or not yet due, is a tonal
+ * (subdued) button, so the user can see at a glance which button to tap next.
+ */
+@Composable
+private fun ActionButton(
+    labelRes: Int,
+    enabled: Boolean,
+    emphasized: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    if (emphasized) {
+        Button(onClick = onClick, enabled = enabled, modifier = modifier) {
+            Text(text = stringResource(labelRes), textAlign = TextAlign.Center)
+        }
+    } else {
+        FilledTonalButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+            Text(text = stringResource(labelRes), textAlign = TextAlign.Center)
         }
     }
 }
