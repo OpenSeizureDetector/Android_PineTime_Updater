@@ -33,20 +33,24 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.PermissionStatus
 import com.google.accompanist.permissions.isGranted
+import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import com.google.accompanist.permissions.rememberPermissionState
 import uk.org.openseizuredetector.pinetime.MainActivity
 import uk.org.openseizuredetector.pinetime.R
+import uk.org.openseizuredetector.pinetime.model.FirmwareIndex
 import uk.org.openseizuredetector.pinetime.model.FirmwareRelease
+import uk.org.openseizuredetector.pinetime.model.OsdFirmwareRules
+import uk.org.openseizuredetector.pinetime.model.OsdLaunchRequest
 import uk.org.openseizuredetector.pinetime.viewmodel.*
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
 @Composable
-fun MainScreen() {
+fun MainScreen(osdRequest: OsdLaunchRequest? = null) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // The UI now only needs to manage the selected device address and dialog visibility.
-    var selectedDevice by remember { mutableStateOf<String?>(null) }
+    var selectedDevice by remember { mutableStateOf<String?>(osdRequest?.macAddress?.takeIf { it.isNotBlank() }) }
     var showWatchDialog by remember { mutableStateOf(false) }
     var showFirmwareDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -56,6 +60,11 @@ fun MainScreen() {
     var permissionRequestInFlight by remember { mutableStateOf(false) }
     var requestResultReceived by remember { mutableStateOf(false) }
 
+    // Bluetooth ("Nearby devices") permissions. In the manual flow DeviceScanner has already obtained them;
+    // when started from OpenSeizureDetector the scanner is skipped, so ask here, before DFU can be started.
+    val bluetoothPermissionState = rememberMultiplePermissionsState(BLUETOOTH_PERMISSIONS)
+    var showBluetoothPermissionDialog by remember { mutableStateOf(osdRequest != null) }
+
     val dfuViewModel: DfuViewModel = hiltViewModel()
     val dfuState = dfuViewModel.dfuState.collectAsState().value
 
@@ -64,6 +73,26 @@ fun MainScreen() {
     val downloadState = firmwareViewModel.downloadState.collectAsState().value
     // The firmware URI is now sourced directly from the ViewModel.
     val firmwareUri by firmwareViewModel.downloadedUri.collectAsState()
+
+    // --- Started from the OpenSeizureDetector app: offer only the one qualifying release ---
+    // Qualifies = marked recommended AND newer than the version installed on the watch.
+    val osdRelease: FirmwareRelease? = remember(firmwareState, osdRequest) {
+        if (osdRequest != null && firmwareState is FirmwareUiState.Success)
+            OsdFirmwareRules.qualifyingRelease(firmwareState.index, osdRequest.installedVersion)
+        else null
+    }
+    // The list shown in the firmware dialog: just that one release (or none).
+    val visibleFirmwareState: FirmwareUiState =
+        if (osdRequest != null && firmwareState is FirmwareUiState.Success)
+            FirmwareUiState.Success(FirmwareIndex(releases = listOfNotNull(osdRelease), recommendedFw = 0))
+        else firmwareState
+    LaunchedEffect(osdRequest) {
+        if (osdRequest != null) firmwareViewModel.fetchFirmwareIndex()
+    }
+    LaunchedEffect(osdRelease) {
+        // Download it right away so that only "Start DFU" is left for the user.
+        osdRelease?.let { firmwareViewModel.downloadFirmware(it) }
+    }
 
     // Reset DFU state if a new firmware is selected (by observing the URI)
     LaunchedEffect(firmwareUri) {
@@ -114,7 +143,7 @@ fun MainScreen() {
 
     if (showFirmwareDialog) {
         FirmwareDialog(
-            firmwareState = firmwareState,
+            firmwareState = visibleFirmwareState,
             onDismiss = { showFirmwareDialog = false },
             onFirmwareSelected = { firmwareViewModel.downloadFirmware(it) }
         )
@@ -136,6 +165,12 @@ fun MainScreen() {
     if (showAboutDialog) {
         AboutDialog(onDismiss = { showAboutDialog = false })
     }
+
+    BluetoothPermissionDialog(
+        permissionState = bluetoothPermissionState,
+        visible = showBluetoothPermissionDialog,
+        onDismiss = { showBluetoothPermissionDialog = false }
+    )
 
     if (showNotificationPermissionDialog) {
         AlertDialog(
@@ -239,7 +274,11 @@ fun MainScreen() {
                 "${stringResource(R.string.download_error)}: ${state.message}"
             else -> firmwareUri?.lastPathSegment?.let {
                 stringResource(R.string.status_selected_value, it)
-            } ?: stringResource(R.string.status_no_software_selected)
+            } ?: if (osdRequest != null && firmwareState is FirmwareUiState.Success && osdRelease == null) {
+                stringResource(R.string.osd_firmware_up_to_date)
+            } else {
+                stringResource(R.string.status_no_software_selected)
+            }
         }
         val firmwareHasTick = firmwareUri != null && downloadState !is DownloadState.Error
 
@@ -284,6 +323,7 @@ fun MainScreen() {
                 buttonLabelRes = R.string.select_ble_device,
                 statusText = deviceStatusText,
                 showTick = deviceHasTick,
+                emphasized = !deviceHasTick,
                 onClick = { showWatchDialog = true }
             )
 
@@ -291,11 +331,24 @@ fun MainScreen() {
                 buttonLabelRes = R.string.select_firmware,
                 statusText = firmwareStatusText,
                 showTick = firmwareHasTick,
+                emphasized = deviceHasTick && !firmwareHasTick,
+                enabled = osdRequest == null || osdRelease != null,
                 onClick = {
                     firmwareViewModel.fetchFirmwareIndex()
                     showFirmwareDialog = true
                 }
             )
+
+            // Started from OpenSeizureDetector and everything is preselected: point at the one thing left to do
+            if (osdRequest != null && canStartDfu && dfuState is DfuUiState.Idle) {
+                Text(
+                    text = stringResource(R.string.osd_ready_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center
+                )
+            }
 
             ActionButtonRow(
                 buttonLabelRes = R.string.start_dfu,
@@ -306,6 +359,12 @@ fun MainScreen() {
                     val device = selectedDevice
                     val firmware = firmwareUri
                     if (device == null || firmware == null) return@ActionButtonRow
+
+                    // Never start the DFU without the Bluetooth permissions (the service would crash)
+                    if (!bluetoothPermissionState.allPermissionsGranted) {
+                        showBluetoothPermissionDialog = true
+                        return@ActionButtonRow
+                    }
 
                     if (postNotificationPermission == null || postNotificationPermission.status.isGranted) {
                         notificationPermissionDenied = false
@@ -329,6 +388,7 @@ private fun ActionButtonRow(
     statusText: String,
     showTick: Boolean,
     enabled: Boolean = true,
+    emphasized: Boolean = true,
     onClick: () -> Unit
 ) {
     val configuration = LocalConfiguration.current
@@ -340,13 +400,13 @@ private fun ActionButtonRow(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Button(
-                onClick = onClick,
+            ActionButton(
+                labelRes = buttonLabelRes,
                 enabled = enabled,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(text = stringResource(buttonLabelRes), textAlign = TextAlign.Center)
-            }
+                emphasized = emphasized,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onClick
+            )
 
             ActionStatusText(
                 text = statusText,
@@ -361,19 +421,42 @@ private fun ActionButtonRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(
-                onClick = onClick,
+            ActionButton(
+                labelRes = buttonLabelRes,
                 enabled = enabled,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(text = stringResource(buttonLabelRes), textAlign = TextAlign.Center)
-            }
+                emphasized = emphasized,
+                modifier = Modifier.weight(1f),
+                onClick = onClick
+            )
 
             ActionStatusText(
                 text = statusText,
                 showTick = showTick,
                 modifier = Modifier.weight(1f)
             )
+        }
+    }
+}
+
+/**
+ * The next step to do is a filled (prominent) button; a step that is done, or not yet due, is a tonal
+ * (subdued) button, so the user can see at a glance which button to tap next.
+ */
+@Composable
+private fun ActionButton(
+    labelRes: Int,
+    enabled: Boolean,
+    emphasized: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    if (emphasized) {
+        Button(onClick = onClick, enabled = enabled, modifier = modifier) {
+            Text(text = stringResource(labelRes), textAlign = TextAlign.Center)
+        }
+    } else {
+        FilledTonalButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+            Text(text = stringResource(labelRes), textAlign = TextAlign.Center)
         }
     }
 }

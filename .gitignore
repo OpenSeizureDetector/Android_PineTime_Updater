@@ -5,3 +5,4 @@ app/release/
 gradle
 .kotlin
 build/
+local.properties
