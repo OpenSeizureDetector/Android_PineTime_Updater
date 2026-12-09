@@ -52,6 +52,12 @@ code and libraries that are used as part of this app.
 
 All third-party libraries and attributions are listed in [CREDITS.md](./CREDITS.md).
 
+
+Uploading to Play Store
+-----------------------
+This app is signed on Play Store by Google.   To upload it to Play Store it needs to be signed using
+Graham's Google_Play_Upload_Keystore.jks keystore, not my usual osd-release-key keystore.
+
 Contact
 -------
 
